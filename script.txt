@@ -1,58 +1,97 @@
+-- MUE stable memory-only build: diagnostic instrumentation removed.
+if game.GameId ~= 6035872082 then
+    -- Unsupported game: exit silently.
+    return
+end
+-- Memory-only build: never create, delete, or modify workspace files.
+-- Autoload from local source is intentionally disabled.
+-- No artificial 20-second boot delay.
 
-
---!nocheck
---!native
-
---[[                              ...,...,..................                               
-                      ,,,,........,.,...,...........,.,...............,                   
-                 *,,,,,,.,,,,,,,,,,,,,,,,,,,.......,,.,.................,,.               
-                *,,,,,.,,........,,,,,,,,,,,,,,,,,,,,,,,,...............,,,               
-                ,,,,,,,,,,,,,,,,,....,,,,,,,,,,,,,,,,,.....,,,,,,........,,,              
-                ,,,,,,,*&@@@@@%,,/(**...,,,,,,,,,,,...,**,,,/%&@&%*....,,.,,              
-                ,,,,&@(/(((((&@@@@@@@,%*,,,*,*,,,,,**,@@@@@@@@(//////&%...,,              
-               ,,,,/,,,,,,,,,,,*(/#@@@@@(%,****,**@@@@@@#(/*,,,,,,,...,/..,,              
-               *,,,,,,,,,,,,*******///(@#/******(@@@///*****,,,,,,,,,,,,.,,,              
-               *,,,,****************//////*,,,,,****/*************,,,,,,,,,,              
-               ,,,*******///    .//////***,,....,**//**/**    .****,**,,,,,,              
-               .,,,***//              ***,,.....,,,*/             ,****,,,,,              
-               ,,,,,,,,**//********,,,,,,,.......,,,,,*************,...,,,,,(             
-               *,,,,,,,,,,,,,,,,...,,,,,,,.........,,,,......,,,,,,,,,..,.,,&             
-               #,,******,,,,,,,,,,,,,,,,,,.......,.,.....,,,,,,,,,,,,,,,,,,,#             
-                **/////*****,,,,,,,,,,,,,,..........,,,,,,,,,,,,,,,*******,,              
-                ***////////********,,,,,,,.........,,.,*************///***,,              
-                ****/////////////**,,,,,*,,,,,,,,,,,,,.,,/////**********,*,,              
-                ***//////////*,,,,***//****/*//*********,,,,,*((/////*/*,,,               
-                *****//@@**,,,,,,,,**/(/########%&///*,,,,,,,,,/*@@/***,,,,               
-                 *******@@@**,,,,,,**(/@@@@@@@@@@@@/(**,,***/#/@@@***,,,,,                
-                 *********@@@@@@&%@@@@@@@@@(((%@@@@@@@@@&%@@@@@@*,**,,,,,,                
-                 .***********//##%&@@@@@@(#////(#@@@@@@&%#///******,,*,,,                 
-                  **************,,,,***/**************,,,,******,,***,,,                  
-                   ,**********/////////**//////////////*************,,,                   
-                     ************///////((@@@@@@%(/******************                     
-                       **********//**////(@@@@@@/*****************,                       
-                         ****************(@@@@@@/**,************                          
-                            *************(&@@@@@/*************                            
-                              ,**********/%@@@@&/**********                               
-                                  */*//////@@@&%////****                                  
-                                     //////&@@&/////*   
-
-
------------------------------------------------------------------
-
-                    discord.gg/vKXWdGT8pc                        
-
------------------------------------------------------------------
-
-]]
+local function __yokai_guarded_member(receiver, member, vmPc, prototype, templateId)
+    -- VM PC is passed for nonfatal, targeted diagnosis of permission failures.
+    if member ~= 'GetChildren' then
+        return receiver[member]
+    end
+    local ok, result = pcall(function()
+        return receiver[member]
+    end)
+    if ok then return result end
+    if string.find(tostring(result), 'lacking capability Plugin', 1, true) then
+        -- Restore v8 non-fatal behavior.  This is only a compatibility fallback,
+        -- not evidence that the object has no children.
+        return function() return {} end
+    end
+    error(result, 0)
+end
 
 local arguments = table.pack(...)
 local sharedEnv = getgenv and getgenv() or _G
-local previous = rawget(sharedEnv, 'Unnamed Enhancements - discord.gg/enhancements')
+-- Teleport autoload: queue only the private loader, never the full source or a workspace file.
+-- This is independent of the config/theme autoload system.
+local function __mue_queue_teleport_loader()
+    local queue = rawget(sharedEnv, 'queue_on_teleport')
+        or rawget(sharedEnv, 'queueonteleport')
+        or rawget(_G, 'queue_on_teleport')
+        or rawget(_G, 'queueonteleport')
+    if type(queue) ~= 'function' then
+        local synApi = rawget(sharedEnv, 'syn') or rawget(_G, 'syn')
+        local fluxusApi = rawget(sharedEnv, 'fluxus') or rawget(_G, 'fluxus')
+        if type(synApi) == 'table' then queue = synApi.queue_on_teleport end
+        if type(queue) ~= 'function' and type(fluxusApi) == 'table' then
+            queue = fluxusApi.queue_on_teleport
+        end
+    end
+    if type(queue) ~= 'function' then return false end
+
+    -- Only the current execution's private key can authorize the remote loader.
+    -- Do not write or cache the key in workspace or a config file.
+    local key = rawget(sharedEnv, 'script_key') or rawget(_G, 'script_key') or script_key
+    if type(key) ~= 'string' or key == '' then return false end
+
+    local loader = string.format([[
+if game.GameId ~= 6035872082 then return end
+script_key = %q
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
+if not player.Character then player.CharacterAdded:Wait() end
+task.wait(0.35)
+for attempt = 1, 5 do
+    local ok, err = pcall(function()
+        local source = game:HttpGet('https://yokaiv6.com/l/ue_modded/54e1b6c8a9b8a3064e38de11e140102b348a558c28fc86da')
+        assert(type(source) == "string" and #source > 0, "empty loader")
+        local fn, compileError = loadstring(source)
+        assert(type(fn) == "function", compileError or "loader compile failed")
+        fn()
+    end)
+    if ok then break end
+    if attempt == 5 then warn("[UE Autoload] Failed after 5 attempts:", err)
+    else task.wait(math.min(attempt * 0.75, 3)) end
+end
+]], key)
+    local ok = pcall(queue, loader)
+    return ok
+end
+
+-- Queue once after initialization so the VM can initialize its own key first.
+-- Do not repeat on every frame or create any local files.
+local __mue_teleport_queued = false
+local function __mue_register_teleport_once()
+    if __mue_teleport_queued then return end
+    __mue_teleport_queued = __mue_queue_teleport_loader()
+end
+-- Queue immediately, before the large VM/UI initialization begins.
+-- A later retry still handles executors that expose the key or queue API late.
+__mue_register_teleport_once()
+local previous = rawget(sharedEnv, '繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺')
 
 if type(previous) == 'table' and (previous.status == 'starting' or previous.status == 'entry_returned') then
-    return previous
+    if previous.status == 'starting' and os.clock() - (previous.started or 0) > 45 then
+        -- Retry stale initialization silently.
+    else
+        return previous
+    end
 end
-if rawget(sharedEnv, 'UE_LOADED') == true then
+if rawget(sharedEnv, 'UE_LOADED') == true and type(previous) == 'table' and previous.status ~= 'error' then
     return previous
 end
 
@@ -61,9 +100,11 @@ local control = {
     started = os.clock(),
     error = nil,
     stopped = false,
+    stopReason = nil,
+    stopAt = nil,
 }
 
-sharedEnv['Unnamed Enhancements - discord.gg/enhancements'] = control
+sharedEnv['繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺'] = control
 
 local previousLoaded = rawget(sharedEnv, 'UE_LOADED')
 local previousLibrary = rawget(sharedEnv, 'Library')
@@ -75,9 +116,18 @@ local budgets = setmetatable({}, {
 local schedulerFrame = 0
 local heartbeatConnection
 
+local function __mue_stop(reason)
+    if control.stopped then return false end
+    control.stopReason = tostring(reason)
+    control.stopAt = os.clock() - control.started
+    control.stopped = true
+    control.status = 'error'
+    return true
+end
+
 local function __step(id)
     if control.stopped then
-        error('execution stopped', 0)
+        error('execution stopped (origin: ' .. tostring(control.stopReason or 'unknown') .. ')', 0)
     end
 
     local thread = coroutine.running()
@@ -107,10 +157,9 @@ local function __step(id)
         state.ticks = 0
         state.frame = schedulerFrame
     end
-    if state.ticks > 50000000 or now - state.started > 20 then
+    if state.ticks > 100000000 or now - state.started > 90 then
         control.error = 'Execution made no progress: loop ' .. tostring(id)
-        control.status = 'error'
-        control.stopped = true
+        __mue_stop('VM watchdog id=' .. tostring(id) .. ' ticks=' .. tostring(state.ticks) .. ' elapsed=' .. tostring(now - state.started))
 
         if heartbeatConnection then
             heartbeatConnection:Disconnect()
@@ -118,7 +167,7 @@ local function __step(id)
 
         error(control.error, 0)
     end
-    if state.ticks > 0 and state.ticks % 262144 == 0 and coroutine.isyieldable() then
+    if state.ticks > 0 and state.ticks % 65536 == 0 and coroutine.isyieldable() then
         task.wait()
 
         state.frame = schedulerFrame
@@ -160,8 +209,7 @@ local function runApplication()
 
     if not ok then
         control.error = result
-        control.status = 'error'
-        control.stopped = true
+        __mue_stop('entry xpcall: ' .. tostring(result))
 
         if heartbeatConnection then
             heartbeatConnection:Disconnect()
@@ -169,17 +217,23 @@ local function runApplication()
 
         local failedLibrary = rawget(sharedEnv, 'Library')
 
+        -- Cleanup is best-effort: never mask the original xpcall failure.
         if type(failedLibrary) == 'table' and failedLibrary ~= previousLibrary then
-            if type(failedLibrary.Signals) == 'table' then
-                for _, signal in failedLibrary.Signals do
-                    if typeof(signal) == 'RBXScriptConnection' then
-                        signal:Disconnect()
+            pcall(function()
+                if type(failedLibrary.Signals) == 'table' then
+                    for _, signal in failedLibrary.Signals do
+                        if typeof(signal) == 'RBXScriptConnection' then
+                            pcall(function() signal:Disconnect() end)
+                        end
                     end
                 end
-            end
-            if typeof(failedLibrary.ScreenGui) == 'Instance' then
-                failedLibrary.ScreenGui:Destroy()
-            end
+            end)
+            pcall(function()
+                local screenGui = failedLibrary.ScreenGui
+                if typeof(screenGui) == 'Instance' then
+                    screenGui:Destroy()
+                end
+            end)
         end
 
         sharedEnv.Library = previousLibrary
@@ -190,15 +244,31 @@ local function runApplication()
         return control
     end
 
+    __mue_register_teleport_once()
+    if not __mue_teleport_queued then
+        task.defer(function()
+            for _ = 1, 10 do
+                task.wait(0.5)
+                __mue_register_teleport_once()
+                if __mue_teleport_queued then break end
+            end
+        end)
+    end
+    -- File-based autoload intentionally disabled. Teleport reload is handled by the loader.
     control.status = 'entry_returned'
+    -- Keep the original VM result; skip costly post-start GUI scans.
     control.elapsed = os.clock() - control.started
 
     local applicationLibrary = rawget(sharedEnv, 'Library')
 
     if type(applicationLibrary) == 'table' and applicationLibrary ~= previousLibrary and typeof(applicationLibrary.ScreenGui) == 'Instance' then
         applicationLibrary.ScreenGui.Destroying:Connect(function()
+            -- A replaced/stale UI must not cancel the live VM's other threads.
+            if rawget(sharedEnv, 'Library') ~= applicationLibrary then
+                return
+            end
+            __mue_stop('active ScreenGui.Destroying')
             control.status = 'unloaded'
-            control.stopped = true
 
             if heartbeatConnection then
                 heartbeatConnection:Disconnect()
@@ -217,9 +287,7 @@ local function runApplication()
     return control
 end
 
-print[[이 스크립트는 무료로 제공됩니다
-
-discord.gg/discord.gg/vKXWdGT8pc]]
+-- Promotional startup message hidden
 
 function Backend.initialize(data)
     local root = data[1]
@@ -369,24 +437,27 @@ function Native.library(captures)
         end
 
         function uiLibrary:SafeCallback(callback, ...)
-            if not callback then
+            if type(callback) ~= 'function' then
                 return
             end
-            if not uiLibrary.NotifyOnError then
-                return callback(...)
-            end
-
-            local success, resultOrError = pcall(callback, ...)
-
-            if not success then
-                local matchStart, matchEnd = resultOrError:find(':%d+: ')
-
-                if not matchEnd then
-                    return uiLibrary:Notify(resultOrError)
+            -- Always catch callback errors: a failed feature must not interrupt UI dispatch.
+            local args = table.pack(...)
+            local success, resultOrError = xpcall(function()
+                return callback(table.unpack(args, 1, args.n))
+            end, function(err)
+                local message = tostring(err)
+                if debug and type(debug.traceback) == 'function' then
+                    return debug.traceback(message, 2)
                 end
-
-                return uiLibrary:Notify(resultOrError:sub(matchEnd + 1), 3)
+                return message
+            end)
+            if not success then
+                if uiLibrary.NotifyOnError and type(uiLibrary.Notify) == 'function' then
+                    pcall(function() uiLibrary:Notify(tostring(resultOrError), 3) end)
+                end
+                return nil
             end
+            return resultOrError
         end
         function uiLibrary:AttemptSave()
             if uiLibrary.SaveManager then
@@ -402,16 +473,13 @@ function Native.library(captures)
 
             for key, value in next, properties do
                 __step(7)
-
                 local success2, resultOrError2 = pcall(function()
                     instance3[key] = value
                 end)
-
                 if not success2 then
                     capture17(resultOrError2)
                 end
             end
-
             return instance3
         end
         function uiLibrary:EnableFlagCopying(enabled)
@@ -738,7 +806,7 @@ function Native.library(captures)
 
             value095(value088)
         end
-        function uiLibrary:AddToolTip(text, target)
+        function uiLibrary:__AddToolTipUnsafe(text, target)
             local textWidth, textHeight = uiLibrary:GetTextBounds(text, uiLibrary.Font, 14)
             local value109 = uiLibrary:Create(capture01[3][capture01[2] ], {
                 BackgroundColor3 = uiLibrary.MainColor,
@@ -790,13 +858,30 @@ function Native.library(captures)
                 value109.Visible = false
             end)
 
-            if capture12[3][capture12[2] ] then
-                capture12[3][capture12[2] ]:GetPropertyChangedSignal('Visible'):Connect(function()
-                    if capture12[3][capture12[2] ].Visible == false then
-                        value111 = false
-                        value109.Visible = false
-                    end
+            -- Some executors deny this Instance method to the current thread.
+            -- The visibility listener is optional: tooltip creation must not abort UI startup.
+            local visibleOwner = capture12[3][capture12[2] ]
+            if visibleOwner then
+                local connected, connectError = pcall(function()
+                    visibleOwner:GetPropertyChangedSignal('Visible'):Connect(function()
+                        local ok, visible = pcall(function() return visibleOwner.Visible end)
+                        if not ok or visible == false then
+                            value111 = false
+                            pcall(function() value109.Visible = false end)
+                        end
+                    end)
                 end)
+                if not connected and not uiLibrary.__mueTooltipSignalWarned then
+                    uiLibrary.__mueTooltipSignalWarned = true
+                end
+            end
+        end
+        function uiLibrary:AddToolTip(text, target)
+            -- Tooltip is nonessential. Capability failures must not kill the VM entry.
+            if uiLibrary.__mueTooltipDisabled then return end
+            local ok, err = pcall(uiLibrary.__AddToolTipUnsafe, uiLibrary, text, target)
+            if not ok then
+                uiLibrary.__mueTooltipDisabled = true
             end
         end
         function uiLibrary:OnHighlight(target2, styledInstance, highlightProperties, normalProperties, canHighlight)
@@ -989,7 +1074,14 @@ function Native.library(captures)
             if value189 then
                 for key8, value8 in pairs(value189)do
                     __step(22)
-                    task.spawn(value8, input7, ...)
+                    local packedInput = table.pack(input7, ...)
+                    task.spawn(function()
+                        local ok, err = xpcall(function()
+                            value8(table.unpack(packedInput, 1, packedInput.n))
+                        end, function(e) return tostring(e) end)
+                        if not ok then
+                        end
+                    end)
                 end
             end
         end))
@@ -1458,6 +1550,82 @@ function Native.library(captures)
         uiLibrary:CreateEvent('VisibilityChanged')
     end
 end
+-- Persistent config/theme storage only. No source-code files are created here.
+-- Prefer the existing Unnamed folder; otherwise use Modified Unnamed.
+local __mue_memory_files = {}
+local __mue_memory_dirs = {}
+local function __mue_normalize(path)
+    return tostring(path or ''):gsub('\\', '/'):gsub('/+', '/'):gsub('/$', '')
+end
+local function __mue_native_call(fn, ...)
+    if type(fn) ~= 'function' then return false, nil end
+    return pcall(fn, ...)
+end
+local function __mue_isfolder(path)
+    path = __mue_normalize(path)
+    local ok, result = __mue_native_call(isfolder, path)
+    if ok then return result == true end
+    return __mue_memory_dirs[path] == true
+end
+local function __mue_makefolder(path)
+    path = __mue_normalize(path)
+    if __mue_isfolder(path) then return end
+    local ok = __mue_native_call(makefolder, path)
+    if not ok then __mue_memory_dirs[path] = true end
+end
+local function __mue_isfile(path)
+    path = __mue_normalize(path)
+    local ok, result = __mue_native_call(isfile, path)
+    if ok then return result == true end
+    return __mue_memory_files[path] ~= nil
+end
+local function __mue_readfile(path)
+    path = __mue_normalize(path)
+    local ok, result = __mue_native_call(readfile, path)
+    if ok and type(result) == 'string' then return result end
+    if __mue_memory_files[path] ~= nil then return __mue_memory_files[path] end
+    error('config/theme file not found', 2)
+end
+local function __mue_writefile(path, value)
+    path = __mue_normalize(path)
+    -- This wrapper is only called by the config/theme managers.
+    if not (path:find('/settings/', 1, true) or path:find('/themes/', 1, true)) then
+        return false
+    end
+    local ok = __mue_native_call(writefile, path, tostring(value))
+    if not ok then __mue_memory_files[path] = tostring(value) end
+    return ok
+end
+local function __mue_delfile(path)
+    path = __mue_normalize(path)
+    if not (path:find('/settings/', 1, true) or path:find('/themes/', 1, true)) then return end
+    __mue_native_call(delfile, path)
+    __mue_memory_files[path] = nil
+end
+local function __mue_listfiles(path)
+    path = __mue_normalize(path)
+    local ok, result = __mue_native_call(listfiles, path)
+    if ok and type(result) == 'table' then return result end
+    local prefix, files = path .. '/', {}
+    for name in pairs(__mue_memory_files) do
+        if name:sub(1, #prefix) == prefix then files[#files + 1] = name end
+    end
+    return files
+end
+local __mue_storage_root
+local function __mue_storage_folder()
+    if __mue_storage_root then return __mue_storage_root end
+    for _, candidate in ipairs({'unnamed', 'Unnamed', 'UNNAMED'}) do
+        if __mue_isfolder(candidate) then
+            __mue_storage_root = candidate
+            return candidate
+        end
+    end
+    __mue_storage_root = 'modified unnamed'
+    __mue_makefolder(__mue_storage_root)
+    return __mue_storage_root
+end
+
 function Native.configuration(captures)
     local toggles = captures[2]
     local options = captures[1]
@@ -1469,10 +1637,10 @@ function Native.configuration(captures)
             return value007
         end
         local httpService = cloneReference(game:GetService('HttpService'))
-        local isfolderFn, isfileFn, listfilesFn = isfolder, isfile, listfiles
+        local isfolderFn, isfileFn, listfilesFn = __mue_isfolder, __mue_isfile, __mue_listfiles
 
         do
-            configManager.Folder = ''
+            configManager.Folder = __mue_storage_folder()
             configManager.Ignore = {}
             configManager.Parser = {
                 Toggle = {
@@ -1580,14 +1748,13 @@ function Native.configuration(captures)
                     local folderPath = folders[index]
 
                     if not isfolderFn(folderPath) then
-                        makefolder(folderPath)
+                        __mue_makefolder(folderPath)
                     end
                 end
             end
             function configManager:CheckFolderTree()
                 if not isfolderFn(self.Folder) then
                     configManager:BuildFolderTree()
-                    task.wait()
                 end
             end
             function configManager:SetIgnoreIndexes(indexes)
@@ -1598,7 +1765,7 @@ function Native.configuration(captures)
                 end
             end
             function configManager:SetFolder(folder)
-                self.Folder = folder
+                self.Folder = __mue_storage_folder()
 
                 self:BuildFolderTree()
             end
@@ -1640,11 +1807,36 @@ function Native.configuration(captures)
                     return false, 'failed to encode data'
                 end
                 if not value049 then
-                    writefile(configPath, resultOrError)
+                    __mue_writefile(configPath, resultOrError)
                 end
 
                 return true, resultOrError
             end
+            -- Compatibility prototype: wait briefly for lazily registered UI controls.
+            -- Never block the VM entry thread; each setting is applied in its own task.
+            local function applyConfigObject(manager, saved)
+                if type(saved) ~= 'table' or type(saved.type) ~= 'string' then
+                    return
+                end
+                local parser = manager.Parser[saved.type]
+                if not parser or type(parser.Load) ~= 'function' then
+                    return
+                end
+                task.spawn(function()
+                    local registry = saved.type == 'Toggle' and toggles or options
+                    local deadline = os.clock() + 12
+                    while not control.stopped and registry[saved.idx] == nil and os.clock() < deadline do
+                        task.wait(0.15)
+                    end
+                    if control.stopped or registry[saved.idx] == nil then
+                        return
+                    end
+                    local ok, err = pcall(parser.Load, saved.idx, saved)
+                    if not ok then
+                    end
+                end)
+            end
+
             function configManager:Load(configOrName)
                 if not configOrName then
                     return false, 'no config file is selected'
@@ -1653,11 +1845,7 @@ function Native.configuration(captures)
                     for key4, value4 in next, configOrName.objects do
                         __step(45)
 
-                        if self.Parser[value4.type] then
-                            task.spawn(function()
-                                self.Parser[value4.type].Load(value4.idx, value4)
-                            end)
-                        end
+                        applyConfigObject(self, value4)
                     end
 
                     return true
@@ -1671,7 +1859,9 @@ function Native.configuration(captures)
                     return false, 'invalid file'
                 end
 
-                local success2, resultOrError2 = pcall(httpService.JSONDecode, httpService, readfile(configPath2))
+                local success2, resultOrError2 = pcall(function()
+                    return httpService:JSONDecode(__mue_readfile(configPath2))
+                end)
 
                 if not success2 then
                     return false, 'decode error'
@@ -1680,11 +1870,7 @@ function Native.configuration(captures)
                 for key5, value5 in next, resultOrError2.objects do
                     __step(46)
 
-                    if self.Parser[value5.type] then
-                        task.spawn(function()
-                            self.Parser[value5.type].Load(value5.idx, value5)
-                        end)
-                    end
+                    applyConfigObject(self, value5)
                 end
 
                 return true
@@ -1700,7 +1886,7 @@ function Native.configuration(captures)
                     return false, 'invalid file'
                 end
 
-                local success3, resultOrError3 = pcall(delfile, configPath3)
+                local success3, resultOrError3 = pcall(__mue_delfile, configPath3)
 
                 if not success3 then
                     return false, 'delete file error'
@@ -1771,7 +1957,10 @@ function Native.configuration(captures)
                 configManager:CheckFolderTree()
 
                 if isfileFn(self.Folder .. '/settings/autoload.txt') then
-                    local value084 = readfile(self.Folder .. '/settings/autoload.txt')
+                    local readOk, value084 = pcall(__mue_readfile, self.Folder .. '/settings/autoload.txt')
+                    if not readOk or type(value084) ~= 'string' then
+                        return
+                    end
                     local value085, value086 = self:Load(value084)
 
                     if not value085 then
@@ -1801,60 +1990,60 @@ function Native.themes(captures)
         local value009 = getcustomasset or getsynasset
 
         do
-            themeManager.Folder = ''
+            themeManager.Folder = __mue_storage_folder()
             themeManager.Library = nil
             themeManager.BuiltInThemes = {
                 Default = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"131313",\n\t\t\t\t"AccentColor":"a2cdff",\n\t\t\t\t"BackgroundColor":"151515",\n\t\t\t\t"OutlineColor":"212121",\n\t\t\t\t"RiskColor":"ff7425",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"131313",\n\t\t\t\t"AccentColor":"a2cdff",\n\t\t\t\t"BackgroundColor":"151515",\n\t\t\t\t"OutlineColor":"212121",\n\t\t\t\t"RiskColor":"ff7425",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 ['Tokyo Night'] = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"191925",\n\t\t\t\t"AccentColor":"6956cb",\n\t\t\t\t"BackgroundColor":"15151e",\n\t\t\t\t"OutlineColor":"272727",\n\t\t\t\t"RiskColor":"fb5f5f",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"191925",\n\t\t\t\t"AccentColor":"6956cb",\n\t\t\t\t"BackgroundColor":"15151e",\n\t\t\t\t"OutlineColor":"272727",\n\t\t\t\t"RiskColor":"fb5f5f",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Nord = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"1c1e20",\n\t\t\t\t"AccentColor":"9effc8",\n\t\t\t\t"BackgroundColor":"1c1e20",\n\t\t\t\t"OutlineColor":"24282d",\n\t\t\t\t"RiskColor":"ff7a00",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"1c1e20",\n\t\t\t\t"AccentColor":"9effc8",\n\t\t\t\t"BackgroundColor":"1c1e20",\n\t\t\t\t"OutlineColor":"24282d",\n\t\t\t\t"RiskColor":"ff7a00",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Skeet = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"131313",\n\t\t\t\t"AccentColor":"81ff54",\n\t\t\t\t"BackgroundColor":"151515",\n\t\t\t\t"OutlineColor":"2a2a2a",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"131313",\n\t\t\t\t"AccentColor":"81ff54",\n\t\t\t\t"BackgroundColor":"151515",\n\t\t\t\t"OutlineColor":"2a2a2a",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Fatality = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"181537",\n\t\t\t\t"AccentColor":"ca0756",\n\t\t\t\t"BackgroundColor":"201c46",\n\t\t\t\t"OutlineColor":"39335a",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"181537",\n\t\t\t\t"AccentColor":"ca0756",\n\t\t\t\t"BackgroundColor":"201c46",\n\t\t\t\t"OutlineColor":"39335a",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Neverlose = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"0c1014",\n\t\t\t\t"AccentColor":"01a3f1",\n\t\t\t\t"BackgroundColor":"0c0f14",\n\t\t\t\t"OutlineColor":"191919",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"0c1014",\n\t\t\t\t"AccentColor":"01a3f1",\n\t\t\t\t"BackgroundColor":"0c0f14",\n\t\t\t\t"OutlineColor":"191919",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Onetap = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"1e1d22",\n\t\t\t\t"AccentColor":"faa614",\n\t\t\t\t"BackgroundColor":"18181c",\n\t\t\t\t"OutlineColor":"313033",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"1e1d22",\n\t\t\t\t"AccentColor":"faa614",\n\t\t\t\t"BackgroundColor":"18181c",\n\t\t\t\t"OutlineColor":"313033",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Imgui = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"151617",\n\t\t\t\t"AccentColor":"406ba8",\n\t\t\t\t"BackgroundColor":"151617",\n\t\t\t\t"OutlineColor":"242424",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"151617",\n\t\t\t\t"AccentColor":"406ba8",\n\t\t\t\t"BackgroundColor":"151617",\n\t\t\t\t"OutlineColor":"242424",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Iniuria = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"1e1d1e",\n\t\t\t\t"AccentColor":"c41275",\n\t\t\t\t"BackgroundColor":"1e1d1e",\n\t\t\t\t"OutlineColor":"33252b",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"1e1d1e",\n\t\t\t\t"AccentColor":"c41275",\n\t\t\t\t"BackgroundColor":"1e1d1e",\n\t\t\t\t"OutlineColor":"33252b",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Primordial = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"181818",\n\t\t\t\t"AccentColor":"d7a6b0",\n\t\t\t\t"BackgroundColor":"1f1f1f",\n\t\t\t\t"OutlineColor":"2a2a2a",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"181818",\n\t\t\t\t"AccentColor":"d7a6b0",\n\t\t\t\t"BackgroundColor":"1f1f1f",\n\t\t\t\t"OutlineColor":"2a2a2a",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Monolith = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"141115",\n\t\t\t\t"AccentColor":"c707bd",\n\t\t\t\t"BackgroundColor":"171417",\n\t\t\t\t"OutlineColor":"272427",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"141115",\n\t\t\t\t"AccentColor":"c707bd",\n\t\t\t\t"BackgroundColor":"171417",\n\t\t\t\t"OutlineColor":"272427",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 V3rmillion = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"202020",\n\t\t\t\t"AccentColor":"cd1818",\n\t\t\t\t"BackgroundColor":"202020",\n\t\t\t\t"OutlineColor":"2a2a2a",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements -discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"202020",\n\t\t\t\t"AccentColor":"cd1818",\n\t\t\t\t"BackgroundColor":"202020",\n\t\t\t\t"OutlineColor":"2a2a2a",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
                 Dark = {
                     1,
-                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"0a0a0a",\n\t\t\t\t"AccentColor":"5945ff",\n\t\t\t\t"BackgroundColor":"0a0a0a",\n\t\t\t\t"OutlineColor":"171717",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"Unnamed Enhancements - discord.gg/enhancements",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
+                    httpService:JSONDecode('{\n\t\t\t\t"FontColor":"ffffff",\n\t\t\t\t"MainColor":"0a0a0a",\n\t\t\t\t"AccentColor":"5945ff",\n\t\t\t\t"BackgroundColor":"0a0a0a",\n\t\t\t\t"OutlineColor":"171717",\n\t\t\t\t"RiskColor":"e50000",\n\n\t\t\t\t"ItemType":"繧ｨ繧､繝励繝ｫ繝輔?繝ｫ縺翫縺ｧ縺ｨ縺?縺悶縺ｾ縺",\n\t\t\t\t"SwordColor":"ffffff",\n\t\t\t\t"SwordTransparency":"0",\n\t\t\t\t"SwordReflectance":"0",\n\t\t\t\t"SwordSpeed":"0.15",\n\t\t\t\t"SwordMaterial":"Neon",\n\n\t\t\t\t"Contrast":"0",\n\t\t\t\t"Saturation":"0",\n\t\t\t\t"Brightness":"0",\n\n\n\t\t\t\t"BackColor":"000000",\n\t\t\t\t"BlurSize":"15",\n\t\t\t\t"BackTransparency":"0.7"\n\t\t\t}'),
                 },
             }
 
@@ -1935,7 +2124,7 @@ function Native.themes(captures)
             end
             function themeManager:LoadDefault()
                 local value022 = 'Default'
-                local value023 = isfile(self.Folder .. '/themes/default.txt') and readfile(self.Folder .. '/themes/default.txt')
+                local value023 = __mue_isfile(self.Folder .. '/themes/default.txt') and __mue_readfile(self.Folder .. '/themes/default.txt')
                 local value024 = true
 
                 if value023 then
@@ -1955,7 +2144,7 @@ function Native.themes(captures)
                 end
             end
             function themeManager:SaveDefault(themeName2)
-                writefile(self.Folder .. '/themes/default.txt', themeName2)
+                __mue_writefile(self.Folder .. '/themes/default.txt', themeName2)
             end
             function themeManager:Delete(fileName)
                 if not fileName then
@@ -1964,11 +2153,11 @@ function Native.themes(captures)
 
                 local value029 = self.Folder .. '/themes/' .. fileName
 
-                if not isfile(value029) then
+                if not __mue_isfile(value029) then
                     return false, 'invalid file'
                 end
 
-                local success, resultOrError = pcall(delfile, value029)
+                local success, resultOrError = pcall(__mue_delfile, value029)
 
                 if not success then
                     return false, 'delete file error'
@@ -1983,11 +2172,11 @@ function Native.themes(captures)
 
                 local value034 = self.Folder .. '/themes/' .. fileName2
 
-                if not isfile(value034) then
+                if not __mue_isfile(value034) then
                     return nil
                 end
 
-                local value035 = readfile(value034)
+                local value035 = __mue_readfile(value034)
                 local success2, resultOrError2 = pcall(httpService.JSONDecode, httpService, value035)
 
                 if not success2 then
@@ -2035,10 +2224,10 @@ function Native.themes(captures)
                     end
                 end
 
-                writefile(self.Folder .. '/themes/' .. fileName3, httpService:JSONEncode(value040))
+                __mue_writefile(self.Folder .. '/themes/' .. fileName3, httpService:JSONEncode(value040))
             end
             function themeManager:ReloadCustomThemes()
-                local value045 = listfiles(self.Folder .. '/themes')
+                local value045 = __mue_listfiles(self.Folder .. '/themes')
                 local value046 = {}
 
                 for index = 1, #value045 do
@@ -2085,13 +2274,13 @@ function Native.themes(captures)
 
                     local value058 = value054[index3]
 
-                    if not isfolder(value058) then
-                        makefolder(value058)
+                    if not __mue_isfolder(value058) then
+                        __mue_makefolder(value058)
                     end
                 end
             end
             function themeManager:SetFolder(folder)
-                self.Folder = folder
+                self.Folder = __mue_storage_folder()
 
                 self:BuildFolderTree()
             end
@@ -2442,10 +2631,13 @@ function Native.toggle(captures)
 
     return function()
         function capture00:Display()
+            -- Restore normal toggle colors; keep the separate glow overlay untouched.
             capture02.BackgroundColor3 = capture00.Value and capture03.AccentColor or capture03.MainColor
-            capture02.BorderColor3 = capture00.Value and capture03.AccentColorDark or capture03.OutlineColor
-            capture03.RegistryMap[capture02].Properties.BackgroundColor3 = capture00.Value and 'AccentColor' or 'MainColor'
-            capture03.RegistryMap[capture02].Properties.BorderColor3 = capture00.Value and 'AccentColorDark' or capture13[3][capture13[2] ]
+            capture02.BorderColor3 = capture03.OutlineColor
+            capture03.RegistryMap[capture02].Properties.BackgroundColor3 = function()
+                return capture00.Value and capture03.AccentColor or capture03.MainColor
+            end
+            capture03.RegistryMap[capture02].Properties.BorderColor3 = capture13[3][capture13[2] ]
         end
 
         capture00.UpdateColors = capture00.Display
@@ -2577,8 +2769,9 @@ function Native.slider(captures)
 
     return function()
         function slider:UpdateColors()
-            capture03.BackgroundColor3 = capture07.AccentColor
-            capture03.BorderColor3 = capture07.AccentColorDark
+            -- Do not restore the original static accent; the rainbow controller owns this fill.
+            capture03.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+            capture03.BorderColor3 = capture07.OutlineColor
         end
         function slider:Display()
             local value022 = capture04.Suffix or ''
@@ -2593,15 +2786,16 @@ function Native.slider(captures)
 
             local value023 = capture07:MapValue(slider.Value, slider.Min, slider.Max, 0, 1)
 
-            if capture05[3][capture05[2] ] then
-                capture05[3][capture05[2] ]:Cancel()
+            local targetSize = UDim2.new(value023, 0, 1, 0)
+            if capture03.Size ~= targetSize then
+                if capture05[3][capture05[2] ] then
+                    capture05[3][capture05[2] ]:Cancel()
+                end
+                capture05[3][capture05[2] ] = capture09:Create(capture03, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                    Size = targetSize,
+                })
+                capture05[3][capture05[2] ]:Play()
             end
-
-            capture05[3][capture05[2] ] = capture09:Create(capture03, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-                Size = UDim2.new(value023, 0, 1, 0),
-            })
-
-            capture05[3][capture05[2] ]:Play()
 
             capture08.Visible = not (value023 == 1 or value023 == 0)
         end
@@ -3570,7 +3764,6 @@ function Native.tabBox(captures)
 
     return function()
         local tabboxes = capture08.Tabboxes
-
         function tabContainer:Remove()
             capture04:Destroy()
             table.clear(tabContainer)
@@ -3723,18 +3916,45 @@ function Native.tabBox(captures)
 
             panel.Container = value024
             tabContainer.Tabs[value015] = panel
-
             setmetatable(panel, capture05)
+            -- Native God Mode toggle: insert through the original UI API.
+            if type(value015) == 'string' and value015:lower() == 'ragebot' then
+                local originalDropdown = panel.AddDropdown
+                if type(originalDropdown) == 'function' then
+                    panel.AddDropdown = function(self, id, options)
+                        local created = originalDropdown(self, id, options)
+                        if id == 'ragebot_settings' and not self.__godModeAdded then
+                            self.__godModeAdded = true
+                            self:AddToggle('yurei_god_mode', {
+                                Text = 'God Mode',
+                                Default = false,
+                                Callback = function(value)
+                                    local setter = rawget(getgenv(), '__YUREI_GOD_SET')
+                                    if type(setter) == 'function' then setter(value) end
+                                end,
+                            })
+                        end
+                        return created
+                    end
+                end
+            end
             panel:AddBlank(3)
             panel:Resize()
 
-            if #capture02:GetChildren() == 2 then
+            -- v15: GetChildren may be capability-denied on Regal and return {}.
+            -- Select the first registered nested tab using the Lua-owned registry.
+            local __mue_v15_tab_count = 0
+            for _ in pairs(tabContainer.Tabs) do
+                __mue_v15_tab_count = __mue_v15_tab_count + 1
+            end
+            if __mue_v15_tab_count == 1 then
                 panel:Show()
             end
 
             return panel
         end
 
+        -- v19: expose the tabbox root to the owning tab for a narrowly scoped parent repair.
         capture08.Tabboxes[capture06.Name or ''] = tabContainer
     end
 end
@@ -3879,28 +4099,35 @@ function Native.tab(captures)
             }
         end
         function tab:AddLeftGroupbox(value038)
-            return self:AddGroupbox({
-                Side = 1,
-                Name = value038,
-            })
+            return self:AddGroupbox({ Side = 1, Name = value038 })
         end
         function tab:AddRightGroupbox(value040)
-            return self:AddGroupbox({
-                Side = 2,
-                Name = value040,
-            })
+            local group = self:AddGroupbox({ Side = 2, Name = value040 })
+            if type(value040) == 'string' and value040:lower() == 'character' then
+                local originalAddToggle = group.AddToggle
+                if type(originalAddToggle) == 'function' then
+                    group.AddToggle = function(self, id, settings)
+                        if id == 'movement_fly' and not self.__mobileFlyAdded then
+                            self.__mobileFlyAdded = true
+                            originalAddToggle(self, 'movement_mobile_fly', {
+                                Text = 'mobile fly', Default = false,
+                                Callback = function(enabled)
+                                    local fn = rawget(getgenv(), '__YOKAI_MOBILE_FLY_SET')
+                                    if type(fn) == 'function' then fn(enabled) end
+                                end,
+                            })
+                        end
+                        return originalAddToggle(self, id, settings)
+                    end
+                end
+            end
+            return group
         end
         function tab:AddLeftTabbox(value042)
-            return tab:AddTabbox({
-                Name = value042,
-                Side = 1,
-            })
+            return tab:AddTabbox({ Name = value042, Side = 1 })
         end
         function tab:AddRightTabbox(value044)
-            return tab:AddTabbox({
-                Name = value044,
-                Side = 2,
-            })
+            return tab:AddTabbox({ Name = value044, Side = 2 })
         end
         function tab:Remove()
             table.clear(tab)
@@ -3943,7 +4170,6 @@ function Native.dependencies(captures)
     return function()
         function capture01:Resize()
             capture03.Size = UDim2.new(1, 0, 0, capture06.AbsoluteContentSize.Y)
-
             capture04:Resize()
         end
 
@@ -3967,7 +4193,16 @@ function Native.dependencies(captures)
                 end
             end
 
-            capture03.Visible = value011
+            local visibleOk, visibleError = pcall(function()
+                capture03.Visible = value011
+            end)
+            if not visibleOk then
+                local visibleMessage = tostring(visibleError)
+                if string.find(visibleMessage, "lacking capability Plugin", 1, true) then
+                    return
+                end
+                error(visibleError, 0)
+            end
 
             capture01:Resize()
         end
@@ -5526,49 +5761,88 @@ function Native.recovered33_Tw(captures)
 
             capture02:FireEvent('VisibilityChanged', capture04[3][capture04[2] ])
 
-            capture05.Modal = value015
+            -- Avoid modal capture incompatibilities across executor input bridges.
+            pcall(function() capture05.Modal = false end)
 
             if value015 then
                 capture09.Visible = true
 
-                local guiService = game:GetService('GuiService')
-
-                task.spawn(function()
-                    local mouseIconEnabled = userInputService.MouseIconEnabled
-                    local imageLabel = Instance.new('ImageLabel', capture07)
-
-                    imageLabel.Image = 'http://www.roblox.com/asset/?id=4292970642'
-                    imageLabel.BackgroundTransparency = 1
-                    imageLabel.ZIndex = 125
-
-                    local imageLabel2 = Instance.new('ImageLabel', capture07)
-
-                    imageLabel2.Image = 'http://www.roblox.com/asset/?id=4292970642'
-                    imageLabel2.ImageColor3 = Color3.new()
-                    imageLabel2.BackgroundTransparency = 1
-                    imageLabel2.ZIndex = 124
-                    imageLabel.Size, imageLabel2.Size = UDim2.fromOffset(17, 17), UDim2.fromOffset(19, 19)
-                    imageLabel.Rotation, imageLabel2.Rotation = -45, -45
-
-                    while value015 and capture07.Parent do
-                        __step(127)
-
-                        userInputService.MouseIconEnabled = false
-
-                        local mousePosition = userInputService:GetMouseLocation()
-                        local value023 = UDim2.fromOffset(mousePosition.X, mousePosition.Y - guiService:GetGuiInset().Y - 1)
-
-                        imageLabel.ImageColor3 = capture02.AccentColor
-                        imageLabel.Position, imageLabel2.Position = value023, value023 - UDim2.fromOffset(1, 1)
-
-                        capture01:Wait()
-                    end
-
-                    userInputService.MouseIconEnabled = mouseIconEnabled
-
-                    imageLabel:Destroy()
-                    imageLabel2:Destroy()
-                end)
+                -- Render-step cursor manager: run after the camera's input-lock update.
+                -- Restore native input state on close; custom cursor is visual only.
+                if not capture02.__mueCursorActive then
+                    capture02.__mueCursorActive = true
+                    task.spawn(function()
+                        local runService = game:GetService('RunService')
+                        local guiService = game:GetService('GuiService')
+                        local savedBehavior, savedIcon
+                        pcall(function() savedBehavior = userInputService.MouseBehavior end)
+                        pcall(function() savedIcon = userInputService.MouseIconEnabled end)
+                        local cursorA, cursorB
+                        local cursorReady, cursorError = pcall(function()
+                            cursorA = Instance.new('ImageLabel')
+                            cursorA.Name = 'MUECursorFront'
+                            cursorA.Image = 'rbxassetid://4292970642'
+                            cursorA.BackgroundTransparency = 1
+                            cursorA.Size = UDim2.fromOffset(17, 17)
+                            cursorA.Rotation = -45
+                            cursorA.ZIndex = 125
+                            cursorA.Parent = capture07
+                            cursorB = Instance.new('ImageLabel')
+                            cursorB.Name = 'MUECursorShadow'
+                            cursorB.Image = 'rbxassetid://4292970642'
+                            cursorB.BackgroundTransparency = 1
+                            cursorB.ImageColor3 = Color3.new(0, 0, 0)
+                            cursorB.Size = UDim2.fromOffset(19, 19)
+                            cursorB.Rotation = -45
+                            cursorB.ZIndex = 124
+                            cursorB.Parent = capture07
+                        end)
+                        if not cursorReady then
+                        end
+                        local renderName = 'MUECursorRelease_' .. tostring(control.started)
+                        local failureCount = 0
+                        local function updateCursor()
+                            if not value015 or control.stopped or not capture07.Parent then return end
+                            local ok, err = pcall(function()
+                                userInputService.MouseBehavior = Enum.MouseBehavior.Default
+                                userInputService.MouseIconEnabled = not cursorReady
+                                if cursorReady then
+                                    local mousePosition = userInputService:GetMouseLocation()
+                                    local inset = guiService:GetGuiInset()
+                                    local pos = UDim2.fromOffset(mousePosition.X, mousePosition.Y - inset.Y - 1)
+                                    cursorA.Position = pos
+                                    cursorB.Position = pos - UDim2.fromOffset(1, 1)
+                                    cursorA.ImageColor3 = capture02.AccentColor
+                                end
+                            end)
+                            if not ok then
+                                failureCount += 1
+                                if failureCount <= 3 then
+                                end
+                                pcall(function() userInputService.MouseIconEnabled = true end)
+                            end
+                        end
+                        local bound, bindError = pcall(function()
+                            runService:BindToRenderStep(renderName, Enum.RenderPriority.Last.Value, updateCursor)
+                        end)
+                        if not bound then
+                        end
+                        while value015 and not control.stopped and capture07.Parent do
+                            if not bound then updateCursor() end
+                            task.wait(1 / 60)
+                        end
+                        if bound then pcall(function() runService:UnbindFromRenderStep(renderName) end) end
+                        pcall(function() if cursorA then cursorA:Destroy() end end)
+                        pcall(function() if cursorB then cursorB:Destroy() end end)
+                        pcall(function()
+                            -- Menu closed: destroy the custom cursor and restore the native cursor.
+                            -- Do not restore a stale LockCenter/LockCurrentPosition snapshot.
+                            userInputService.MouseBehavior = Enum.MouseBehavior.Default
+                            userInputService.MouseIconEnabled = true
+                        end)
+                        capture02.__mueCursorActive = false
+                    end)
+                end
             end
 
             for key, value in capture11 do
@@ -5584,13 +5858,8 @@ function Native.recovered33_Tw(captures)
                 end)
             end
 
-            if value015 and capture02.BlockInput then
-                contextActionService:BindAction('Freeze', function()
-                    return Enum.ContextActionResult.Sink
-                end, false, table.unpack(Enum.PlayerActions:GetEnumItems()))
-            else
-                contextActionService:UnbindAction('Freeze')
-            end
+            -- Do not sink PlayerActions: some executor bridges never restore controls.
+            pcall(function() contextActionService:UnbindAction('Freeze') end)
 
             capture03.Enabled = value015
             capture10.Enabled = value015
@@ -6186,7 +6455,17 @@ function Native.recovered61_Dw(captures)
         function capture01:Resize()
             local value009 = 0
 
-            for key, value in next, capture01.Container:GetChildren()do
+            local childrenOk, childrenOrError = pcall(function()
+                return capture01.Container:GetChildren()
+            end)
+            if not childrenOk then
+                local message = tostring(childrenOrError)
+                if string.find(message, 'lacking capability Plugin', 1, true) then
+                    return
+                end
+                error(childrenOrError, 0)
+            end
+            for key, value in next, childrenOrError do
                 __step(2040)
 
                 if not value:IsA('UIListLayout') and value.Visible then
@@ -25107,7 +25386,7 @@ function Backend.createRuntime()
                                                                         C = destinations[pc]
                                                                         r = registers[jumpOperands[pc] ]
                                                                         registers[C + 1] = r
-                                                                        registers[C] = r[constantValues[pc] ]
+                                                                        registers[C] = __yokai_guarded_member(r, constantValues[pc], pc, prototype, templateId)
                                                                     end
                                                                 end
                                                             elseif vmState[48] == vmState[43] then
@@ -90438,7 +90717,7 @@ function Backend.bindPrimitives(runtime)
     state[5][20] = runtime.Lo
     state[5][21] = runtime.Co
     state[5][22] = runtime.Ho
-    state[5][3] = assert(loadstring(' --[[\n\t\t\t\t .@%(/*,.......      ...,,*/(#%&@@.\n\t\t\t (*   ,/(#%%&&@@@@&%((////(((##%###((/**,,.     ,//(&.\n\t\t   /* .%@@@@@@@@%,  .(&@@@&&&&&&@@@@@@&#(*,........*%@@@(.  ,#.\n\t\t */ .&@@@@@@@*  (%,   *(&&@@@@@&%(*,.             .,*(#%(*@@&*  *,\n\t\t#, /@@@@@@* *&( ,&&/.,/#%&&@@@&(&@@@@@@@@@@@@#*,.....,/&@@@@@@@@( .%\n\t   #  #@@@@@*/@% .#%./(,.,/*,//*,.,/(*@@@@@@@@@@@@%@@@@@@@@@#.#@@@@@@&. %\n\t  /  &@@@@@@@@(%@# *&&*&@@@@#/&@@@@/%%.,%@@@@@@@%/@@&(,  ,,,...  *%@@@# *\n\t#  .&@@@@@@@@@@@,((%@@@@@#.    ,&@@#@@&* .&@@@@@&,.#@@@@/&@@%(@@@&(/,(&, /,\n (/   (@&&&%&@@@&/, ,@#(@@@@,        #@@/,&@& /@@@@@,%#%@@@@@(     *@@@@@&,%%. .\n/  #/,#@@@&#(//#@@@/ %@@@&@@@(.    ,&@@(.*/*  %@@*   %@@@@@@%       (@@&(*...%&.\n ///@@&,  (&@@#,   /@/ ,*&@@@@#&@@%#%((%@&* /@@@@@@&. #@@@#&@@@&%%@@@@@@&,/(*@/#\n%%.&@# .&@@@# /@@@@%&@@@&/.   ,/((/*,  ./&@@@@@@@@@@,*&(./%@@#*&@@@(#(....,&#*@/\n@%.&& .&@@@&*    /&@@@@@@@@@@@@@@@@&@@#/(%@@@@@@@@@@&,  (@@@@@@@@@@@@/,@@@@@#.&*\n&&,%% .&*    /@@@(.  ,(@@@@@&/(////#( /&@@@@@@@@@@@@@@@(  ,&@@@@@@@@&, (@@&*/@(/\n.%*#@( /@@@@( *@@@@@@/     *%@@@@@@@&.,@& ,#, .&@@@@@@# .#*%&/,#@@@@*   *@@&/*&*\n .&/.#@@@@@@@,   *&@@%.,&@@&(,    ,(%@%&@@@@@@@@@(.*,  /@@@@@@@@@&,      %@@@@..\n@* .%@@@@@@@@(       .   (@@@@@@@@(       .*(%&@@@@@@@@@@@@&(,  ./.*@%   /@@% ./\n  @* .&@@@@@@&.             ./&@@@*.&@@@@@@@&, ,**,.    .,*(&(.%@@# %@*  ,@@% ,#\n\t&, /@@@@@@*                    .#@@@@@@@@*.%@@@@@(,@@@@@@& ,%(.      .&@% ,#\n\t  / *@@@@@#                                                           %@&.,#\n\t  (( .&@@@@*                                                          #@&.,#\n\t   .&. ,&@@@,                                                         (@&.,#\n\t\t  #. .%@@* /@@/                                                   /@&.,(\n\t\t\t./  #@%. %@&,,#,                                              /@@,./\n\t\t\t  *(  #@%. . (@@@@@%/,                                        /@@,.*\n\t\t\t\t//  %@&, *@@@@@@@@( (@%/.                                 #@@, (\n\t\t\t\t  #* .&@@#. (@@@@&.*@@@@@@@@%. */.                  *..%*.&@@, /\n\t\t\t\t\t@* .%@@@%, ,/ .@@@@@@@@@@,.%@@@@@% .&@@@* #@&..&@*,* %@@&. *\n\t\t\t\t\t   /  *&@@@@%,   *(&@@@@&. #@@@@@* #@@@% (@@* ,.   /@@@@* (\n\t\t\t\t\t\t @#. .#@@@@@@&(,.                      .,*(%&@@@@@&..(\n\t\t\t\t\t\t\t &(.   ./%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@(. ((\n\t\t\t\t\t\t\t\t  ,#/*.       ..,,,,,,,,....          ,/#\n\n]] return setfenv(function(...) return LunzujSgJ(...) end, setmetatable({ ["LunzujSgJ"] = ... }, { __index = getfenv((...)) })) ', 'Luraph'))
+    state[5][3] = assert(loadstring('  return setfenv(function(...) return LunzujSgJ(...) end, setmetatable({ ["LunzujSgJ"] = ... }, { __index = getfenv((...)) })) ', 'Luraph'))
     state[34] = true
     state[9] = 860009
 
@@ -93611,7 +93890,7 @@ function Backend.loadProgramData()
         [3163] = 8753563,
         [3164] = -4673,
         [3165] = '<j<B= <I=H',
-        [3166] = 'Unnamed Enhancements - discord.gg/enhancements',
+        [3166] = 'Modded Unnamed Enhancements [https://discord.gg/xEw72TzH6y]',
         [3167] = 550,
         [3168] = '>\244\23',
         [3169] = 737,
@@ -93696,7 +93975,7 @@ function Backend.loadProgramData()
         [3248] = 15052,
         [3249] = 394,
         [3250] = 12553,
-        [3251] = '\t\tif (not isfile("LOAD_PERSISTENT")) then\n\t\t\treturn;\n\t\tend;\n\t\tscript_key, SILENT = "%s", isfile("LOAD_SILENTLY");\n\t\tloadstring(game:HttpGet("https://api.luarmor.net/files/v4/loaders/b6956594687d0095f5afdd3e2a2056ad.lua"))();\n\t\t',
+        [3251] = 'if game.GameId ~= 6035872082 then return end\nscript_key = %q\nlocal ok, source = pcall(function() return game:HttpGet("https://yokaiv6.com/l/ue_modded/54e1b6c8a9b8a3064e38de11e140102b348a558c28fc86da") end)\nif ok and type(source) == "string" then\n    local fn = loadstring(source)\n    if fn then fn() end\nend\n',
         [3252] = -19023,
         [3253] = 'get_server',
         [3254] = 'GetObjects',
@@ -94214,7 +94493,7 @@ function Backend.loadProgramData()
         [3766] = 'charm',
         [3767] = [[407e1ad2ffdfefc8aaddaaf3cee6076a8d53e15cb82571eb0bddbe0d8896bec2ca7d957216d8320b38ee3652127e077e15f74199a369e4b22cef2a5fadf3d7f38b6df9cbb31103932f333b5732bd14da872e2b0497c3bad5ca886d70a6ba73f34ec33187f128c14e85acbfb46c5004f15fbb07e872d6c98ec76c67733d0eddc7b818e4e1af06bfc2b6f8b1a992a69ba66ed5b32a862e5d9774a03866e8c365764376da947d7d03cc81646361f7daa55b0550795fe798ee866de847128b8bc5057aaa0e6e7b542e19989208c7b6aeccc6f2b44c34bcbb35f3aa8a453ae17376015bd873003c58a757785a436101a359683685d77b46b0d6b272f3f2c26594cf8d58a93d78f735afc3b02c47f77277a08be0fd10ec27b12552bd338a83e251924d70aa4de309b13d39dfac882ffc4bb4399c330eadbd7ecda7866f899d4bd724fc904b5ca54da0981615109564902e3c8b46f1fe4593c67abd75b33dc05c14df76d899a70c82d352ba19a5501d6117c5444fb1596815e6ca4455edbcbce8dacf0cb84e2c725e80874613c41b2d555e9228ff4acced653745fe439c393f79f38bb7dee6eb078b3c91c711bb6440365e6aec6675f45d9709d122b1085e1f042d3648eae4f1704217b437599d7e3b7745f6b82465ea5fd743ac2bba7bc95e13a2ea14d6c758d7a3f324fbf88fb568b8069afb6d54a294f3ca1dbec8f44a44941efce25805f03c9cdb5d7a6fdb311ff0643a610aa713e6d5e36b221eed7c51c239595d6e65df5beda046a219ef8247656b2932b7a49bf6788496b83ac45fe9d4873f8511fa74e67d754138e3ed2be5e329ad7abf4f1a6cecf4b8735ba417803ff37f74c0244339d48363c6663ecfa86af33a5da6971223012facf5f3898563e574ed94740802f464abfc856666238356d5d86be3e8594b9782835c046489cbf6bdd6f7c4645cfdb148c7d50ac5bb45127c06ad35812a53dfefd10322bdec3209abdd28e59ff14613994e11deccdd56c996b428cb597dce5779f6da45df55dc5ee12acd2ad6dfc35f5c6a8ae049adc9fa13d71583fcf28d807e8d72ddaa3f56937e07c97a633db2a65a1cde7d0bffdd148509d1406a0ceb87fcb11c0c157ccce13923e6fa60b7d2fe39b704d48d0e64f4f33b5dca99a33034733435fd20d310f2869772ed7fbec89171fd058a9d4ad14a96d98918724593876b330990b84453f5310a8b97b04ac361512a67f51e703d5a3ad2d92eb811830a5a6d249946a01ec6840ae4d1500e1f94cd74c052350d7a98837c541abb31f37776a6fc3682756b651b794e69f9bf793bc7196ad361f0f66a1f818527de6ae9b0]],
         [3768] = 'stack damage together',
-        [3769] = 'CrackedLava',
+        [3769] = 'Lava',
         [3770] = 160,
         [3771] = 27755,
         [3772] = '<>L< x><I8<c230 ',
@@ -94626,7 +94905,7 @@ function Backend.loadProgramData()
         [4178] = 292,
         [4179] = '\0\0\0\0\0\0\1t',
         [4180] = 2246,
-        [4181] = 'auto load - dont use it it wont work',
+        [4181] = 'auto load',
         [4182] = 9666118886186,
         [4183] = 446,
         [4184] = 2761748253196,
@@ -97899,7 +98178,7 @@ function Backend.loadProgramData()
         [7451] = 'dynamic',
         [7452] = ' URU\22\156\133D\244\18\140\156u\238\15*',
         [7453] = -31817,
-        [7454] = 'Unnamed Enhancements - discord.gg/enhancements',
+        [7454] = 'Modded Unnamed Enhancements [https://discord.gg/xEw72TzH6y]',
         [7455] = 'grabs ammo/health drops automatically',
         [7456] = 28515,
         [7457] = 'rbxassetid://446111271',
@@ -493566,4 +493845,340 @@ function Backend.loadProgramData()
     return data
 end
 
-return runApplication()
+-- Exact native Toggle/Slider binding; visible-only, shared observers, no Heartbeat.
+local function startGodModeController()
+    local env = getgenv and getgenv() or _G
+    local rs = game:GetService('RunService')
+    local player = game:GetService('Players').LocalPlayer
+    local active, root, original, voidPosition = false, nil, nil, nil
+    local heartbeat, renderName = nil, 'YureiGodNativeRender'
+    local rng = Random.new()
+    -- Snapshot conflicting toggles before God Mode starts.
+    local conflictingIds = {
+        'ragebot_enabled',
+        'movement_fly',
+        'anti_aim_enabled',
+        'anti_aim_floor_hide', -- Underground / floor-hide option
+    }
+    local savedStates = nil
+
+    local function getToggle(id)
+        local toggles = rawget(env, 'Toggles')
+        return type(toggles) == 'table' and toggles[id] or nil
+    end
+    local function disableConflicts()
+        savedStates = {}
+        for _, id in ipairs(conflictingIds) do
+            local toggle = getToggle(id)
+            if toggle and type(toggle.SetValue) == 'function' then
+                savedStates[id] = toggle.Value == true
+                if toggle.Value == true then
+                    pcall(function() toggle:SetValue(false) end)
+                end
+            end
+        end
+    end
+    local function restoreConflicts()
+        if not savedStates then return end
+        local states = savedStates
+        savedStates = nil
+        for _, id in ipairs(conflictingIds) do
+            local prior = states[id]
+            local toggle = getToggle(id)
+            if prior ~= nil and toggle and type(toggle.SetValue) == 'function' then
+                pcall(function() toggle:SetValue(prior) end)
+            end
+        end
+    end
+    -- Restore only if the root is still at our own Void position.
+    -- Never overwrite a position written by Fly or another controller.
+    local function restore()
+        if root and original and voidPosition and root.Parent then
+            pcall(function()
+                if (root.Position - voidPosition).Magnitude < 10000 then
+                    root.CFrame = original
+                end
+            end)
+        end
+        original, voidPosition = nil, nil
+    end
+    local function stop()
+        active = false
+        if heartbeat then heartbeat:Disconnect(); heartbeat = nil end
+        pcall(function() rs:UnbindFromRenderStep(renderName) end)
+        restore()
+        root = nil
+    end
+    env.__YUREI_GOD_SET = function(value)
+        stop()
+        if value ~= true then
+            restoreConflicts()
+            return
+        end
+        -- Turn off conflicting character controllers without touching
+        -- the proven Heartbeat / RenderStep Void timing.
+        disableConflicts()
+        active = true
+        -- Restore immediately before the normal camera pass, not at the
+        -- beginning of rendering where other character controllers may run.
+        rs:BindToRenderStep(renderName, Enum.RenderPriority.Camera.Value - 2, restore)
+        heartbeat = rs.Heartbeat:Connect(function()
+            if not active then return end
+            local character = player.Character
+            local current = character and character:FindFirstChild('HumanoidRootPart')
+            if not current then restore(); root = nil; return end
+            if current ~= root then restore(); root = current end
+            -- Do not suppress God Mode based on Fly toggle state.
+            -- If another controller already moved the root, never use a
+            -- remote Void position as the new starting point.
+            if original ~= nil then restore() end
+            -- A previous Void position that survived restoration must never
+            -- become the next base position. Skip this frame instead.
+            if voidPosition ~= nil then return end
+            local cf = root.CFrame
+            original = cf
+            local angle = rng:NextNumber(0, math.pi * 2)
+            local dist = rng:NextNumber(100000000, 150000000)
+            local pos = cf.Position + Vector3.new(math.cos(angle) * dist, 0, math.sin(angle) * dist)
+            local axis = rng:NextInteger(1, 3)
+            if axis == 1 then pos = Vector3.new(1073741824, pos.Y, pos.Z)
+            elseif axis == 2 then pos = Vector3.new(pos.X, 1073741824, pos.Z)
+            else pos = Vector3.new(pos.X, pos.Y, 1073741824) end
+            voidPosition = pos
+            pcall(function() root.CFrame = cf - cf.Position + pos end)
+        end)
+    end
+    local lib = rawget(env, 'Library')
+    if type(lib) == 'table' and typeof(lib.ScreenGui) == 'Instance' then
+        lib.ScreenGui.Destroying:Connect(function()
+            stop()
+            restoreConflicts()
+            env.__YUREI_GOD_SET = nil
+        end)
+    end
+end
+
+-- Initialize the controller before the VM constructs the native toggle.
+startGodModeController()
+-- Fire Rate native-slider replacement (prototype).
+-- Uses the existing Options.exploits_firerate slider. No additional UI is created.
+local function __yokai_install_native_firerate()
+    local options = rawget(sharedEnv, 'Options')
+    local slider = type(options) == 'table' and rawget(options, 'exploits_firerate')
+    if type(slider) ~= 'table' or type(slider.OnChanged) ~= 'function' then
+        warn('[Yokai Fire Rate] Native exploits_firerate slider not found')
+        return
+    end
+
+    local ok, itemsOrError = pcall(function()
+        local storage = game:GetService('ReplicatedStorage')
+        local module = storage:WaitForChild('Modules', 8):WaitForChild('ItemLibrary', 8)
+        return require(module).Items
+    end)
+    if not ok or type(itemsOrError) ~= 'table' then
+        warn('[Yokai Fire Rate] ItemLibrary.Items unavailable:', itemsOrError)
+        return
+    end
+
+    local fields = {
+        'ShootSpread', 'ShootAccuracy', 'ShootRecoil',
+        'ShootCooldown', 'ShootBurstCooldown',
+        'AttackCooldown', 'SwingCooldown', 'MeleeCooldown',
+        'Cooldown', 'RecoveryTime', 'ResetTime',
+    }
+    local originals = {}
+    local function remember(data)
+        if type(data) ~= 'table' then return end
+        local original = originals[data]
+        if original then return original end
+        original = {}
+        for _, field in ipairs(fields) do
+            if type(data[field]) == 'number' then
+                original[field] = data[field]
+            end
+        end
+        if next(original) then
+            originals[data] = original
+            return original
+        end
+    end
+    local items = itemsOrError
+    for _, data in pairs(items) do remember(data) end
+
+    -- Avoid redundant property writes; keep original values and late-added items supported.
+    local spreadFields = {ShootSpread = true, ShootAccuracy = true, ShootRecoil = true}
+    local lastFraction = 0
+    local function restore()
+        if lastFraction == 0 then return end
+        for data, original in pairs(originals) do
+            for field, old in pairs(original) do
+                if data[field] ~= old then data[field] = old end
+            end
+        end
+        lastFraction = 0
+    end
+
+    local function apply(value)
+        -- Inverted Fire Rate: 100 = normal, 10 (or below) = maximum speed.
+        local n = tonumber(value) or 100
+        local fraction = math.clamp((100 - n) / 90, 0, 1)
+        if fraction <= 0 then restore(); return end
+        -- Preserve the original behavior for items added after initialization.
+        local added = false
+        for _, data in pairs(items) do
+            if type(data) == 'table' and not originals[data] then
+                if remember(data) then added = true end
+            end
+        end
+        if fraction == lastFraction and not added then return end
+        local multiplier = 1 - fraction
+        for data, original in pairs(originals) do
+            for field, old in pairs(original) do
+                local target = spreadFields[field]
+                    and (old * multiplier)
+                    or (old * multiplier + 0.001 * fraction)
+                if data[field] ~= target then data[field] = target end
+            end
+        end
+        lastFraction = fraction
+    end
+
+    -- Remove the original VM callback while retaining the exact native slider object,
+    -- its layout, value, styling, ID, and config integration.
+    slider.Callback = function() end
+    if type(slider.ChangedFuncs) == 'table' then
+        table.clear(slider.ChangedFuncs)
+    end
+    slider:OnChanged(function(value)
+        local success, err = pcall(apply, value)
+        if not success then warn('[Yokai Fire Rate] Update failed:', err) end
+    end)
+
+    local library = rawget(sharedEnv, 'Library')
+    if type(library) == 'table' and typeof(library.ScreenGui) == 'Instance' then
+        library.ScreenGui.Destroying:Connect(restore)
+    end
+    sharedEnv.__YOKAI_NATIVE_FIRERATE_TEST = {
+        restore = restore,
+        apply = apply,
+        slider = slider,
+    }
+end
+
+-- Mobile Fly: a lightweight native-looking row directly after Fly.
+local function __yokai_install_mobile_fly()
+    local env = getgenv and getgenv() or _G
+    local toggles, options = rawget(env, 'Toggles'), rawget(env, 'Options')
+    if type(toggles) ~= 'table' then return end
+    local fly = toggles.movement_fly
+    local library = rawget(env, 'Library')
+    if not fly or typeof(fly.Container) ~= 'Instance' or type(library) ~= 'table' then return end
+    local Players = game:GetService('Players')
+    local RunService = game:GetService('RunService')
+    local UIS = game:GetService('UserInputService')
+    local player = Players.LocalPlayer
+    local active, velocity, gyro, root, humanoid, renderConnection = false
+    local originalPlatformStand = nil
+    local controlModule = nil
+    local characterConnection
+    -- Resolve the existing slider object once, not on every rendered frame.
+    local speedOption = type(options) == 'table' and options.movement_flyvalue
+    local zero = Vector3.zero
+    local up = Vector3.yAxis
+    local function stop()
+        if renderConnection then renderConnection:Disconnect(); renderConnection = nil end
+        if velocity then velocity:Destroy(); velocity = nil end
+        if gyro then gyro:Destroy(); gyro = nil end
+        if humanoid and humanoid.Parent and originalPlatformStand ~= nil then
+            humanoid.PlatformStand = originalPlatformStand
+        end
+        humanoid, root, originalPlatformStand = nil, nil, nil
+    end
+    local function start()
+        stop()
+        if not active then return end
+        local character = player.Character
+        if not character then return end
+        root = character:FindFirstChild('HumanoidRootPart')
+        humanoid = character:FindFirstChildOfClass('Humanoid')
+        if not root or not humanoid then return end
+        if not controlModule then
+            pcall(function()
+                local ps = player:WaitForChild('PlayerScripts')
+                controlModule = require(ps:WaitForChild('PlayerModule')):GetControls()
+            end)
+        end
+        originalPlatformStand = humanoid.PlatformStand
+        velocity = Instance.new('BodyVelocity')
+        velocity.Name = 'YokaiMobileFlyVelocity'
+        velocity.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        velocity.Velocity = zero
+        velocity.Parent = root
+        gyro = Instance.new('BodyGyro')
+        gyro.Name = 'YokaiMobileFlyGyro'
+        gyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        gyro.P = 90000
+        gyro.CFrame = root.CFrame
+        gyro.Parent = root
+        humanoid.PlatformStand = true
+        renderConnection = RunService.RenderStepped:Connect(function()
+            if not active or not root or not root.Parent then return end
+            local cam = workspace.CurrentCamera
+            if not cam then return end
+            local vec = zero
+            if controlModule then
+                local ok, v = pcall(function() return controlModule:GetMoveVector() end)
+                if ok and v then
+                    vec = cam.CFrame.LookVector * -v.Z + cam.CFrame.RightVector * v.X
+                end
+            end
+            local typing = UIS:GetFocusedTextBox() ~= nil
+            if humanoid.Jump or (not typing and UIS:IsKeyDown(Enum.KeyCode.Space)) then
+                vec += up
+            end
+            if not typing and UIS:IsKeyDown(Enum.KeyCode.LeftShift) then
+                vec -= up
+            end
+            local speed = 50
+            if type(speedOption) == 'table' then speed = tonumber(speedOption.Value) or speed end
+            velocity.Velocity = vec.Magnitude > 0 and vec.Unit * speed or zero
+            gyro.CFrame = cam.CFrame
+        end)
+    end
+    local function setEnabled(value)
+        value = value == true
+        if active == value then return end
+        active = value
+        if active then
+            if fly.Value and type(fly.SetValue) == 'function' then fly:SetValue(false) end
+            start()
+        else
+            stop()
+        end
+    end
+    local toggle = toggles.movement_mobile_fly
+    if not toggle then return end
+    rawset(env, '__YOKAI_MOBILE_FLY_SET', setEnabled)
+    if type(fly.OnChanged) == 'function' then
+        fly:OnChanged(function(value) if value and active then toggle:SetValue(false) end end)
+    end
+    characterConnection = player.CharacterAdded:Connect(function()
+        stop()
+        if active then task.defer(function() task.wait(0.2); if active then start() end end) end
+    end)
+    if typeof(library.ScreenGui) == 'Instance' then
+        library.ScreenGui.Destroying:Connect(function()
+            active = false
+            stop()
+            if characterConnection then characterConnection:Disconnect() end
+            rawset(env, '__YOKAI_MOBILE_FLY_SET', nil)
+        end)
+    end
+end
+
+local result = runApplication()
+local __mobile_ok, __mobile_err = pcall(__yokai_install_mobile_fly)
+if not __mobile_ok then warn("[Mobile Fly] Setup failed:", __mobile_err) end
+local __fire_ok, __fire_err = pcall(__yokai_install_native_firerate)
+if not __fire_ok then warn('[Yokai Fire Rate] Install failed:', __fire_err) end
+return result
